@@ -1,23 +1,23 @@
 #include "plugin_common.h"
 #include "Common.h"
-#include <orbis/_types/pad.h>
+#include <Patcher.h>
+#include "../../gamepad_helper/include/pad.h"
 
 attr_public const char *g_pluginName = "mksr";
 attr_public const char *g_pluginDesc = "mksr mod";
 attr_public const char *g_pluginAuth = "Raidougie";
-attr_public u32 g_pluginVersion = 0x00000110;
+attr_public u32 g_pluginVersion = 0x00000120;
 
-s32 (*padReadState)(s32 handle, OrbisPadData *data);
+HOOK_INIT(scePadReadState);
 
-HOOK_INIT(padReadState);
-
+static Patcher *extPatcher;
 static int wasPressed = 0;
 
-s32 padReadState_hook(s32 handle, OrbisPadData *data) {
-    s32 ret = HOOK_CONTINUE(padReadState, s32(*)(s32, OrbisPadData *), handle, data);
-    if (ret == 0 && data) {
-        u32 combo = ORBIS_PAD_BUTTON_R1 | ORBIS_PAD_BUTTON_SQUARE;
-        int pressed = (data->buttons & combo) == combo;
+int32_t scePadReadState_hook(int32_t handle, ScePadData *pData) {
+    int ret = scePadReadStateExt(handle, pData);
+    if (ret == 0) {
+        u32 combo = SCE_PAD_BUTTON_R1 | SCE_PAD_BUTTON_SQUARE;
+        int pressed = (pData->buttons & combo) == combo;
         if (pressed && !wasPressed) {
             NotifyStatic(TEX_ICON_SYSTEM, "mksr: menu");
         }
@@ -27,16 +27,25 @@ s32 padReadState_hook(s32 handle, OrbisPadData *data) {
 }
 
 s32 attr_public plugin_load(s32 argc, const char* argv[]) {
+    char module[256];
+    snprintf(module, 256, "/%s/common/lib/%s", sceKernelGetFsSandboxRandomWord(), "libScePad.sprx");
+    int h = 0;
+    sys_dynlib_load_prx(module, &h);
+
+    extPatcher = (Patcher*)malloc(sizeof(Patcher));
+    Patcher_Construct(extPatcher);
+    uint8_t xor_edx_edx[5] = {0x31, 0xD2, 0x90, 0x90, 0x90};
+    Patcher_Install_Patch(extPatcher, (uint64_t)scePadReadStateExt, xor_edx_edx, sizeof(xor_edx_edx));
+
+    HOOK32(scePadReadState);
     NotifyStatic(TEX_ICON_SYSTEM, "mksr by Raidougie");
-    s32 h = 0;
-    sys_dynlib_load_prx("libScePad.sprx", &h);
-    sys_dynlib_dlsym(h, "scePadReadState", &padReadState);
-    HOOK32(padReadState);
     return 0;
 }
 
 s32 attr_public plugin_unload(s32 argc, const char* argv[]) {
-    UNHOOK(padReadState);
+    UNHOOK(scePadReadState);
+    Patcher_Destroy(extPatcher);
+    free(extPatcher);
     return 0;
 }
 
